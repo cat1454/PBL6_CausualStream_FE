@@ -40,7 +40,14 @@ function SupabaseAuthGate({ children }: { children: ReactNode }) {
     <h1>Chưa cấu hình đăng nhập</h1>
     <p>Đặt VITE_SUPABASE_URL và VITE_SUPABASE_PUBLISHABLE_KEY trên Vercel rồi triển khai lại.</p>
   </section></main>;
-  if (loading) return <div className="route-loading">Đang kiểm tra đăng nhập...</div>;
+  if (loading) {
+    return (
+      <div className="route-loading is-fullscreen" role="status" aria-live="polite">
+        <span className="route-spinner" aria-hidden="true" />
+        <span>Đang kiểm tra đăng nhập...</span>
+      </div>
+    );
+  }
   if (session) return <IdentityContext.Provider value={{
     email: session.user.email ?? 'Người dùng',
     signOut: async () => {

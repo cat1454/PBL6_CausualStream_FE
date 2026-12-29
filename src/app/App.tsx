@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppLayout } from '@/presentation/layout/AppLayout';
 import { AuthGate } from '@/presentation/features/auth/AuthGate';
@@ -14,7 +14,7 @@ const NotFoundPage = lazy(() => import('@/presentation/features/not-found/NotFou
 
 export default function App() {
   return (
-    <AuthGate><Suspense fallback={<div className="route-loading">Đang tải giao diện...</div>}>
+    <AuthGate>
       <Routes>
         <Route element={<AppLayout />}>
           <Route path="/" element={<HomePage />} />
@@ -28,6 +28,6 @@ export default function App() {
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>
-    </Suspense></AuthGate>
+    </AuthGate>
   );
 }

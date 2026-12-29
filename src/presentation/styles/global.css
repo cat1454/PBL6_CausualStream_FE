@@ -3271,3 +3271,43 @@ select,
     max-height: 260px;
   }
 }
+
+/* Route & Auth Loading Fallback */
+.route-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 50vh;
+  padding: 24px;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.route-loading.is-fullscreen {
+  min-height: 100vh;
+}
+
+.route-spinner {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 3px solid #d5e6fb;
+  border-top-color: var(--blue);
+  animation: route-spin 0.75s linear infinite;
+}
+
+@keyframes route-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-spinner {
+    animation: none;
+  }
+}

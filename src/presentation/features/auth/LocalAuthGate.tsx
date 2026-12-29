@@ -95,7 +95,14 @@ export function LocalAuthGate({ children }: { children: ReactNode }) {
     }
   }
 
-  if (loading) return <div className="route-loading">Đang kiểm tra đăng nhập...</div>;
+  if (loading) {
+    return (
+      <div className="route-loading is-fullscreen" role="status" aria-live="polite">
+        <span className="route-spinner" aria-hidden="true" />
+        <span>Đang kiểm tra đăng nhập...</span>
+      </div>
+    );
+  }
   if (identity) return <IdentityContext.Provider value={{ email: identity.email, signOut }}>{children}</IdentityContext.Provider>;
 
   const title = ({ 'sign-in': 'Đăng nhập CausalStream', 'sign-up': 'Tạo tài khoản CausalStream',

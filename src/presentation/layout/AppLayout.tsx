@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Activity, Box, Camera, ChevronDown, Clock3, Home, LogOut, Menu, SlidersHorizontal, UserRound, Video } from 'lucide-react';
 import { useIdentity } from '@/presentation/features/auth/AuthGate';
@@ -17,7 +17,18 @@ export function AppLayout() {
   return (
     <div className="app-shell">
       <Header />
-      <main className="main-shell"><Outlet /></main>
+      <main className="main-shell">
+        <Suspense
+          fallback={(
+            <div className="route-loading" role="status" aria-live="polite">
+              <span className="route-spinner" aria-hidden="true" />
+              <span>Đang tải trang...</span>
+            </div>
+          )}
+        >
+          <Outlet />
+        </Suspense>
+      </main>
     </div>
   );
 }
