@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Box, CheckCircle2, LogOut, User } from 'lucide-react';
 import type { ModelCatalogItem } from '@/domain/entities/analysis';
-import { authEnabled } from '@/infrastructure/auth/supabaseAuth';
+import { authEnabled, authMode } from '@/infrastructure/auth/supabaseAuth';
 import { causalStreamRepository } from '@/infrastructure/di/container';
 import { Button, Card, CardTitle, PageHeader, PageShell } from '@/presentation/components';
 import { useIdentity } from '@/presentation/features/auth/AuthGate';
 import { DEFAULT_MODEL_STORAGE_KEY } from '@/presentation/features/live/ModelPicker';
+import { ChangePasswordForm } from './ChangePasswordForm';
 
 export function SettingsPage() {
   const identity = useIdentity();
@@ -68,6 +69,7 @@ export function SettingsPage() {
             <div className="notice success" role="status"><CheckCircle2 size={16} aria-hidden="true" /> {savedNotice}</div>
           ) : null}
         </Card>
+        {authMode === 'local' ? <ChangePasswordForm /> : null}
       </div>
     </PageShell>
   );
