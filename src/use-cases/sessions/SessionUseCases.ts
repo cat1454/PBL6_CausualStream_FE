@@ -3,8 +3,8 @@ import type { CausalStreamRepository } from '@/domain/interfaces/CausalStreamRep
 export class SessionUseCases {
   public constructor(private readonly repository: CausalStreamRepository) {}
 
-  public startLive(source: 'CAMERA' | 'VIDEO' = 'CAMERA', modelId?: string, signal?: AbortSignal) {
-    return this.repository.createLiveSession(source, modelId, signal);
+  public startLive(source: 'CAMERA' | 'VIDEO' = 'CAMERA', modelId?: string, signal?: AbortSignal, targetActions?: string[]) {
+    return this.repository.createLiveSession(source, modelId, signal, targetActions);
   }
 
   public get(sessionId: string, signal?: AbortSignal) {

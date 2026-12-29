@@ -20,7 +20,6 @@ export function LiveMetricsPanel({ metrics }: { metrics: LiveMetrics }) {
         ['Phần còn lại ước tính', milliseconds(metrics.otherMs)],
         ['Caption chậm so với nguồn', milliseconds(metrics.captionLagMs)],
       ]} />
-      <small>“Phần còn lại” gồm truyền mạng, gateway và xử lý AI ngoài bước suy luận; đây không phải số đo riêng của mạng.</small>
     </Card>
   );
 }

@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { ModelInfo, SystemStatus } from '@/domain/entities/analysis';
+import type { ModelCatalogItem, ModelInfo, SystemStatus } from '@/domain/entities/analysis';
 import { causalStreamRepository } from '@/infrastructure/di/container';
 import { ApiError } from '@/infrastructure/http/HttpClient';
 
-export function useBackendOverview() {
+interface UseBackendOverviewOptions {
+  includeModels?: boolean;
+}
+
+export function useBackendOverview(options: UseBackendOverviewOptions = {}) {
+  const { includeModels = false } = options;
   const [system, setSystem] = useState<SystemStatus | null>(null);
   const [model, setModel] = useState<ModelInfo | null>(null);
+  const [models, setModels] = useState<ModelCatalogItem[]>([]);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
@@ -15,13 +21,27 @@ export function useBackendOverview() {
     const controller = new AbortController();
     setIsLoading(true);
     setError('');
-    Promise.allSettled([
+    const tasks = [
       causalStreamRepository.getSystemStatus(controller.signal),
       causalStreamRepository.getModelInfo(controller.signal),
-    ]).then(([systemResult, modelResult]) => {
-      if (systemResult.status === 'fulfilled') setSystem(systemResult.value);
-      if (modelResult.status === 'fulfilled') setModel(modelResult.value);
-      const failure = systemResult.status === 'rejected' ? systemResult.reason : modelResult.status === 'rejected' ? modelResult.reason : null;
+      ...(includeModels ? [causalStreamRepository.listModels(controller.signal)] : []),
+    ] as const;
+
+    Promise.allSettled(tasks).then((results) => {
+      if (controller.signal.aborted) return;
+      const [systemResult, modelResult, modelsResult] = results;
+      if (systemResult.status === 'fulfilled') setSystem(systemResult.value as SystemStatus);
+      if (modelResult.status === 'fulfilled') setModel(modelResult.value as ModelInfo);
+      if (modelsResult && modelsResult.status === 'fulfilled') {
+        setModels(modelsResult.value as ModelCatalogItem[]);
+      }
+      const failure = systemResult.status === 'rejected'
+        ? systemResult.reason
+        : modelResult.status === 'rejected'
+          ? modelResult.reason
+          : modelsResult && modelsResult.status === 'rejected'
+            ? modelsResult.reason
+            : null;
       if (failure && !(failure instanceof ApiError && failure.code === 'REQUEST_ABORTED')) {
         setError(failure instanceof ApiError ? `${failure.message} (${failure.code})` : 'Không thể tải trạng thái hệ thống.');
       }
@@ -29,8 +49,8 @@ export function useBackendOverview() {
       setIsLoading(false);
     });
     return () => controller.abort();
-  }, [revision]);
+  }, [revision, includeModels]);
 
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
-  return { system, model, error, isLoading, updatedAt, refresh };
+  return { system, model, models, error, isLoading, updatedAt, refresh };
 }

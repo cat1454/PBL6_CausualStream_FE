@@ -140,6 +140,5 @@ export function LocalAuthGate({ children }: { children: ReactNode }) {
       onClick={() => { setView('sign-up'); setError(''); setPassword(''); }}>Chưa có tài khoản? Đăng ký</button> : null}
     {view === 'sign-in' && config?.password_reset_enabled ? <button type="button" className="auth-switch"
       onClick={() => { setView('reset-request'); setError(''); setPassword(''); }}>Quên mật khẩu?</button> : null}
-    {view === 'sign-in' && config && !config.registration_enabled ? <p>Đăng ký email sẽ mở khi hệ thống gửi thư được cấu hình.</p> : null}
   </form></main>;
 }

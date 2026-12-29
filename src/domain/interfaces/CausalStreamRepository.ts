@@ -1,7 +1,7 @@
 import type { AnalysisSession, ModelCatalogItem, ModelInfo, PredictionEvent, SessionPage, SessionQuery, SystemStatus } from '@/domain/entities/analysis';
 
 export interface CausalStreamRepository {
-  createLiveSession(source: 'CAMERA' | 'VIDEO', modelId?: string, signal?: AbortSignal): Promise<AnalysisSession>;
+  createLiveSession(source: 'CAMERA' | 'VIDEO', modelId?: string, signal?: AbortSignal, targetActions?: string[]): Promise<AnalysisSession>;
   listModels(signal?: AbortSignal): Promise<ModelCatalogItem[]>;
   getSession(sessionId: string, signal?: AbortSignal): Promise<AnalysisSession>;
   pauseSession(sessionId: string, signal?: AbortSignal): Promise<AnalysisSession>;

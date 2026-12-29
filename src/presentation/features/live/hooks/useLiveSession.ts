@@ -422,6 +422,7 @@ export function useLiveSession() {
     mode: 'camera' | 'video' | 'tab' | 'youtube',
     video: HTMLVideoElement | null = null,
     modelId?: string,
+    targetActions?: string[],
   ) => {
     streamClientRef.current?.close();
     setIsConnecting(true);
@@ -433,7 +434,7 @@ export function useLiveSession() {
     setVideoBuffering(false);
     lastRoundTripRef.current = null;
     try {
-      const created = await sessionUseCases.startLive(mode === 'video' || mode === 'tab' || mode === 'youtube' ? 'VIDEO' : 'CAMERA', modelId);
+      const created = await sessionUseCases.startLive(mode === 'video' || mode === 'tab' || mode === 'youtube' ? 'VIDEO' : 'CAMERA', modelId, undefined, targetActions);
       const streamingClient = new StreamingClient(appConfig.wsBaseUrl, (value) => {
         if (value.stream_id === created.id) setObservation(value);
       }, (value) => {

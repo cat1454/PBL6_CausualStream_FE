@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
 import { Activity, Home } from 'lucide-react';
-import type { Decision } from '@/domain/entities/analysis';
 
-export function PageShell({ children }: { children: React.ReactNode }) {
+export function PageShell({ children }: { children: ReactNode }) {
   return <div className="page-shell">{children}</div>;
 }
 
@@ -13,9 +12,9 @@ export function PageHeader({
   action,
 }: {
   eyebrow?: string;
-  title: React.ReactNode;
-  description: string;
-  action?: React.ReactNode;
+  title: ReactNode;
+  description?: string;
+  action?: ReactNode;
 }) {
   return (
     <div className="page-header">
@@ -27,7 +26,7 @@ export function PageHeader({
           </div>
         ) : null}
         <h1>{title}</h1>
-        <p>{description}</p>
+        {description ? <p>{description}</p> : null}
       </div>
       {action ? <div className="page-actions">{action}</div> : null}
     </div>
@@ -37,16 +36,14 @@ export function PageHeader({
 export function Card({
   children,
   className = '',
-  tone = 'default',
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
   className?: string;
-  tone?: 'default' | 'accent' | 'mint';
 }) {
-  return <section className={`card ${tone} ${className}`}>{children}</section>;
+  return <section className={`card ${className}`}>{children}</section>;
 }
 
-export function CardTitle({ icon: Icon, title, action }: { icon?: typeof Activity; title: string; action?: React.ReactNode }) {
+export function CardTitle({ icon: Icon, title, action }: { icon?: typeof Activity; title: string; action?: ReactNode }) {
   return (
     <div className="card-title">
       <div>
@@ -66,7 +63,7 @@ export function Button({
   type = 'button',
   disabled,
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
   icon?: typeof Activity;
   onClick?: () => void;
@@ -81,11 +78,7 @@ export function Button({
   );
 }
 
-export function StatusBadge({ decision }: { decision: Decision }) {
-  return <span className={`decision-badge ${decision.toLowerCase()}`}>{decision}</span>;
-}
-
-export function Pill({ children, tone = 'blue' }: { children: React.ReactNode; tone?: 'blue' | 'green' | 'amber' | 'red' | 'gray' }) {
+export function Pill({ children, tone = 'blue' }: { children: ReactNode; tone?: 'blue' | 'green' | 'amber' | 'red' | 'gray' }) {
   return <span className={`pill ${tone}`}>{children}</span>;
 }
 
@@ -112,15 +105,6 @@ export function StatCard({
         <strong>{value}</strong>
         {meta ? <small>{meta}</small> : null}
       </div>
-    </Card>
-  );
-}
-
-export function ChartCard({ title, icon: Icon, children }: { title: string; icon: typeof Activity; children: React.ReactNode }) {
-  return (
-    <Card className="chart-card">
-      <CardTitle icon={Icon} title={title} />
-      {children}
     </Card>
   );
 }

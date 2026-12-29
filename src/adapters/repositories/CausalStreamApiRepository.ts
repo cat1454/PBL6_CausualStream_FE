@@ -15,10 +15,11 @@ import { HttpClient } from '@/infrastructure/http/HttpClient';
 export class CausalStreamApiRepository implements CausalStreamRepository {
   public constructor(private readonly http: HttpClient) {}
 
-  public async createLiveSession(source: 'CAMERA' | 'VIDEO', modelId?: string, signal?: AbortSignal): Promise<AnalysisSession> {
+  public async createLiveSession(source: 'CAMERA' | 'VIDEO', modelId?: string, signal?: AbortSignal, targetActions?: string[]): Promise<AnalysisSession> {
     const dto = await this.http.request<SessionDto>('/api/v1/sessions', {
       method: 'POST',
-      body: JSON.stringify({ source, mode: 'LIVE', model_id: modelId }),
+      body: JSON.stringify({ source, mode: 'LIVE', model_id: modelId,
+        ...(modelId === 'causal_edge_live' ? { target_actions: targetActions ?? [] } : {}) }),
       signal,
     }, 190_000);
     return causalStreamMapper.session(dto);

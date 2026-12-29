@@ -315,11 +315,12 @@ function EvidenceLightbox({
   );
 }
 
-export function AnalysisWindows({ sessionId, results, currentTimeMs, onSeek, onRetry }: {
+export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActionId, onSeek, onRetry }: {
   sessionId: string;
   results: AnalysisResults;
   currentTimeMs?: number;
-  onSeek?: (ms: number) => void;
+  activeActionId?: string | null;
+  onSeek?: (ms: number, actionId?: string) => void;
   onRetry?: (job: VideoJob) => void;
 }) {
   const { items, actions, job } = results;
@@ -392,8 +393,9 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, onSeek, onR
           return [action.caption, action.track_id ?? ''].some((text) => text.toLocaleLowerCase('vi').includes(query));
         })
       : validIds;
-    if (query && !matches.length) return [];
-    if (onlyMatches && (item.status === 'NO_MATCH' || matches.length === 0)) return [];
+    const summaryMatches = Boolean(item.summary_text?.toLocaleLowerCase('vi').includes(query));
+    if (query && !matches.length && !summaryMatches) return [];
+    if (onlyMatches && matches.length === 0 && !item.summary_text) return [];
     return [{ item, matches }];
   }), [actions, bucketSizeMs, items, onlyMatches, query, selectedBucket]);
 
@@ -468,10 +470,34 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, onSeek, onR
 
   const hasFilters = Boolean(query) || selectedBucket !== null;
 
-  const renderActionCard = (action: AnalysisResults['actions'][string], keyPrefix: string) => {
+  const playingActionId = useMemo(() => {
+    if (currentTimeMs === undefined) return null;
+    if (activeActionId) {
+      const focused = actions[activeActionId];
+      if (focused && currentTimeMs >= focused.start_ms - 300 && currentTimeMs <= focused.end_ms + 300) {
+        return activeActionId;
+      }
+    }
+    const candidates = uniqueActions.filter(
+      (action) => currentTimeMs >= action.start_ms && currentTimeMs <= action.end_ms,
+    );
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => (
+      (b.start_ms - a.start_ms)
+      || ((a.end_ms - a.start_ms) - (b.end_ms - b.start_ms))
+      || a.id.localeCompare(b.id)
+    ));
+    return candidates[0].id;
+  }, [actions, activeActionId, currentTimeMs, uniqueActions]);
+
+  const renderActionCard = (
+    action: AnalysisResults['actions'][string],
+    keyPrefix: string,
+    allowHighlight = true,
+  ) => {
     const imageCount = action.images.length;
     const hasImages = imageCount > 0;
-    const isPlaying = currentTimeMs !== undefined && currentTimeMs >= action.start_ms && currentTimeMs <= action.end_ms;
+    const isPlaying = allowHighlight && playingActionId === action.id;
     return (
       <article
         key={`${keyPrefix}:${action.id}`}
@@ -504,7 +530,7 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, onSeek, onR
                 className="inline-retry-btn"
                 onClick={(event) => {
                   event.stopPropagation();
-                  onSeek(action.start_ms);
+                  onSeek(action.start_ms, action.id);
                 }}
               >
                 <Play size={13} aria-hidden="true" /> Đến đoạn này
@@ -726,20 +752,35 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, onSeek, onR
                   <details
                     key={`${item.id}:${expandWindows ? 'open' : 'closed'}`}
                     className="aw-window"
-                    open={matches.length > 0 && (expandWindows || (Boolean(query) && pagedWindows.length <= 5))}
+                    open={(matches.length > 0 || Boolean(item.summary_text)) &&
+                      (expandWindows || (Boolean(query) && pagedWindows.length <= 5))}
                   >
                     <summary className="aw-window-summary">
                       <strong>{timestamp(item.start_ms, forceHours)} – {timestamp(item.end_ms, forceHours)}</strong>
-                      <Pill tone={item.status === 'NO_MATCH' || matches.length === 0 ? 'gray' : 'blue'}>
-                        {item.status === 'NO_MATCH' ? 'Không có hành động' : `${matches.length} hành động`}
+                      <Pill tone={matches.length === 0 && !item.summary_text ? 'gray' : 'blue'}>
+                        {matches.length > 0 ? `${matches.length} hành động` : item.summary_text ? 'Có tóm tắt' : 'Không có hành động'}
                       </Pill>
                     </summary>
+                    {item.summary_text ? (
+                      <div className="aw-scene-summary">
+                        <strong>Tóm tắt của Edge</strong>
+                        <p>{item.summary_text}</p>
+                        {(item.summary_people ?? []).flatMap((person) => person.actions.map((action, index) => (
+                          <span key={`${person.track_id}:${index}`}>
+                            Người E{person.track_id} · {action.action} · {timestamp(action.t_sec * 1000, forceHours)}
+                          </span>
+                        )))}
+                      </div>
+                    ) : null}
                     <div className="aw-action-list">
                       {matches.length === 0 ? (
                         <p className="muted aw-empty-window">Không phát hiện hành động nổi bật trong khoảng thời gian này.</p>
                       ) : matches.map((id) => {
                         const action = actions[id];
-                        return action ? renderActionCard(action, item.id) : null;
+                        const inWindow = currentTimeMs !== undefined
+                          && currentTimeMs >= item.start_ms
+                          && currentTimeMs <= item.end_ms;
+                        return action ? renderActionCard(action, item.id, inWindow) : null;
                       })}
                     </div>
                   </details>

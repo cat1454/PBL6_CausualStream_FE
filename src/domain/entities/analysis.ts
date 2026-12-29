@@ -107,21 +107,3 @@ export type SystemStatus = {
   aiService: Record<string, unknown> & { status?: string };
   activeSessions: number;
 };
-
-export type ModelMetric = {
-  name: string;
-  version: string;
-  architecture: string;
-  experimentId: string;
-  dataset: string;
-  accuracy: number;
-  macroF1: number;
-  early25: number;
-  early50: number;
-  early75: number;
-  early100: number;
-  ece: number;
-  latency: number;
-  memory: number;
-  status: string;
-};

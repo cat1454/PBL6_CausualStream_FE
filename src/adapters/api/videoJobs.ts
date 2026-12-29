@@ -31,7 +31,18 @@ interface Action {
 
 export interface AnalysisResults {
   job: VideoJob | null;
-  items: Array<{ id: string; start_ms: number; end_ms: number; status: string; action_ids: string[] }>;
+  items: Array<{
+    id: string;
+    start_ms: number;
+    end_ms: number;
+    status: string;
+    action_ids: string[];
+    summary_text?: string | null;
+    summary_people?: Array<{
+      track_id: number;
+      actions: Array<{ action: string; t_sec: number }>;
+    }> | null;
+  }>;
   actions: Record<string, Action>;
   provisional?: Array<{ id: string; at_ms: number; caption: string; track_id: string | null }>;
 }

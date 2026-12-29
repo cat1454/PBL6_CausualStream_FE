@@ -17,6 +17,14 @@ export interface ModelActivity {
   lastSessionAt: string | null;
 }
 
+const CAPTION_EVENT_TYPES = new Set([
+  'person_caption',
+  'scene_caption',
+  'action_event',
+  'scene_popup',
+  'chapter_summary',
+]);
+
 const percentile = (values: number[], fraction: number): number | null => {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -41,9 +49,16 @@ export function useModelActivity(modelId?: string, revision = 0) {
       .then(async (page) => {
         const eventGroups = await Promise.all(page.items.map((session) => causalStreamRepository.listSessionEvents(session.id, controller.signal)));
         const events = eventGroups.flat();
-        const captions = events.filter((event) => !event.eventType && event.captionDecision === 'EMIT');
+        const captions = events.filter((event) => (
+          (!event.eventType && (event.captionDecision === 'EMIT' || (!event.captionDecision && event.decision === 'SPEAK')))
+          || (event.eventType != null && CAPTION_EVENT_TYPES.has(event.eventType))
+        ));
         const inferenceTimes = events.flatMap((event) => (
-          event.inferenceMs != null && (event.eventType === 'micro_step' || (!event.eventType && event.captionDecision === 'EMIT'))
+          event.inferenceMs != null && (
+            event.eventType === 'micro_step'
+            || (event.eventType != null && CAPTION_EVENT_TYPES.has(event.eventType))
+            || (!event.eventType && (event.captionDecision === 'EMIT' || (!event.captionDecision && event.decision === 'SPEAK')))
+          )
             ? [event.inferenceMs] : []
         ));
         const stepTimes = events.flatMap((event) => (
@@ -64,7 +79,7 @@ export function useModelActivity(modelId?: string, revision = 0) {
           stepSamples: stepTimes.length,
           p50StepMs: percentile(stepTimes, 0.5),
           p95StepMs: percentile(stepTimes, 0.95),
-          lastSessionAt: page.items[0]?.startedAt ?? null,
+          lastSessionAt: page.items[0]?.startedAt ?? page.items[0]?.createdAt ?? null,
         });
       })
       .catch(() => {

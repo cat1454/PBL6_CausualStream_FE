@@ -56,7 +56,7 @@ function Header() {
 
   return (
     <header className="topbar">
-      <Link to="/" className="brand" aria-label="CausalStream home"><span className="brand-mark">∞</span><span>CausalStream</span></Link>
+      <Link to="/" className="brand" aria-label="Trang chủ CausalStream"><span className="brand-mark">∞</span><span>CausalStream</span></Link>
       <button className="icon-button mobile-menu" onClick={() => { setAccountOpen(false); setMenuOpen((value) => !value); }} aria-label="Mở menu" aria-expanded={menuOpen} aria-controls="main-navigation"><Menu size={20} /></button>
       <nav id="main-navigation" className={`nav-list ${menuOpen ? 'is-open' : ''}`}>
         {navItems.map((item) => (

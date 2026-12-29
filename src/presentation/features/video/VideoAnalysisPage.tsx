@@ -1,26 +1,53 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, CloudUpload, Film, FolderOpen, Play, X } from 'lucide-react';
-import { getVideoJob, queueVideoJob, uploadVideo, type VideoJob } from '@/adapters/api/videoJobs';
+import { getVideoJob, queueVideoJob, type VideoJob } from '@/adapters/api/videoJobs';
+import { ApiError } from '@/infrastructure/http/HttpClient';
 import { Button, Card, CardTitle, PageHeader, PageShell, Pill } from '@/presentation/components';
 import { useIdentity } from '@/presentation/features/auth/AuthIdentity';
 import { ModelPicker } from '@/presentation/features/live/ModelPicker';
+import { EdgeActionPicker } from '@/presentation/features/live/EdgeActionPicker';
 import { AnalysisWindows, useAnalysisWindows } from './AnalysisWindows';
+import {
+  cancelBackgroundUpload,
+  getActiveUploadState,
+  getCachedDraft,
+  loadDraftFile,
+  saveDraftFile,
+  startBackgroundUpload,
+  subscribeActiveUpload,
+  updateDraftJobId,
+} from './videoDraftStore';
 
 const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
 const MAX_VIDEO_SECONDS = 30 * 60;
 type SavedVideo = { jobId: string; modelId: string; fileName: string; fileSize: number };
 const draftKey = (email: string) => `causalstream:video-draft:${email}`;
 
-// A File can survive route changes in the same tab. Only the job ID survives a full reload.
-let retainedFile: { email: string; jobId: string; file: File } | null = null;
-
 function savedVideo(email: string): SavedVideo | null {
   try {
-    const value = JSON.parse(window.sessionStorage.getItem(draftKey(email)) ?? 'null') as SavedVideo | null;
+    const raw = window.localStorage.getItem(draftKey(email)) ?? window.sessionStorage.getItem(draftKey(email));
+    const value = JSON.parse(raw ?? 'null') as SavedVideo | null;
     return value && typeof value.jobId === 'string' && typeof value.fileName === 'string'
       && typeof value.fileSize === 'number' && typeof value.modelId === 'string' ? value : null;
   } catch { return null; }
+}
+
+function writeSavedVideo(email: string, nextJob: VideoJob, fallbackModelId: string, file?: File | null) {
+  const previous = savedVideo(email);
+  const serialized = JSON.stringify({
+    jobId: nextJob.id,
+    modelId: fallbackModelId || previous?.modelId || '',
+    fileName: file?.name ?? previous?.fileName ?? '',
+    fileSize: file?.size ?? previous?.fileSize ?? nextJob.total_bytes,
+  } satisfies SavedVideo);
+  window.localStorage.setItem(draftKey(email), serialized);
+  window.sessionStorage.setItem(draftKey(email), serialized);
+}
+
+function clearSavedVideo(email: string) {
+  window.localStorage.removeItem(draftKey(email));
+  window.sessionStorage.removeItem(draftKey(email));
 }
 
 const formatFileSize = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -34,57 +61,116 @@ const formatDuration = (seconds: number): string => {
 
 export function VideoAnalysisPage() {
   const { email } = useIdentity();
-  const [file, setFile] = useState<File | null>(null);
+  const [file, setFile] = useState<File | null>(() => getCachedDraft(email)?.file ?? null);
   const [modelId, setModelId] = useState(() => savedVideo(email)?.modelId ?? '');
+  const [targetActions, setTargetActions] = useState<string[]>([]);
   const [url, setUrl] = useState('');
   const [durationSec, setDurationSec] = useState<number | null>(null);
-  const [currentTimeMs, setCurrentTimeMs] = useState(0);
-  const [job, setJob] = useState<VideoJob>();
-  const [uploading, setUploading] = useState(false);
+  const [currentTimeMs, setCurrentTimeMs] = useState<number | undefined>(undefined);
+  const [isVideoPlaying, setIsVideoPlaying] = useState(false);
+  const [focusedActionId, setFocusedActionId] = useState<string | null>(null);
+  const [job, setJob] = useState<VideoJob | undefined>(() => getActiveUploadState(email)?.job);
+  const [uploading, setUploading] = useState(() => Boolean(getActiveUploadState(email)?.uploading));
   const [starting, setStarting] = useState(false);
-  const [restoring, setRestoring] = useState(() => Boolean(savedVideo(email)));
+  const [restoring, setRestoring] = useState(() => Boolean(savedVideo(email)) && !getActiveUploadState(email)?.uploading);
   const [error, setError] = useState('');
   const video = useRef<HTMLVideoElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const replaceModeRef = useRef(false);
-  const upload = useRef<AbortController>();
+  const uploadUnsubRef = useRef<(() => void) | null>(null);
   const sessionId = job?.status !== 'UPLOADING' ? job?.session_id : undefined;
   const { results, error: resultsError, isLoading: resultsLoading, reload: reloadResults } = useAnalysisWindows(sessionId, true);
   const uploadingPercent = job?.total_bytes ? Math.min(100, Math.floor(100 * job.uploaded_bytes / job.total_bytes)) : 0;
   const durationExceeded = durationSec !== null && durationSec > MAX_VIDEO_SECONDS;
   const uploadComplete = job?.status === 'UPLOADING' && job.uploaded_bytes === job.total_bytes;
 
+  const rememberJob = useCallback((nextJob: VideoJob, currentFile?: File | null) => {
+    setJob(nextJob);
+    const activeFile = currentFile ?? file;
+    writeSavedVideo(email, nextJob, modelId, activeFile);
+    if (activeFile) {
+      void saveDraftFile(email, nextJob.id, activeFile);
+    } else {
+      void updateDraftJobId(email, nextJob.id);
+    }
+  }, [email, file, modelId]);
+
+  // Re-attach to any in-progress background upload when returning to this route.
   useEffect(() => {
-    const saved = savedVideo(email);
-    if (!saved) { setRestoring(false); return; }
-    const controller = new AbortController();
-    setRestoring(true);
-    void getVideoJob(saved.jobId, controller.signal).then((restored) => {
-      if (controller.signal.aborted) return;
-      setJob(restored);
-      setModelId(saved.modelId);
-      if (retainedFile?.email === email && retainedFile.jobId === saved.jobId
-        && retainedFile.file.name === saved.fileName && retainedFile.file.size === saved.fileSize) {
-        setFile(retainedFile.file);
-      }
-    }).catch((failure) => {
-      if (controller.signal.aborted) return;
-      setError(failure instanceof Error ? failure.message : 'Không thể khôi phục phiên video.');
-    }).finally(() => { if (!controller.signal.aborted) setRestoring(false); });
-    return () => controller.abort();
+    const activeState = getActiveUploadState(email);
+    if (!activeState) return;
+    setUploading(activeState.uploading);
+    if (activeState.job) setJob(activeState.job);
+    const unsub = subscribeActiveUpload(email, (state) => {
+      setUploading(state.uploading);
+      if (state.job) setJob(state.job);
+      if (state.error) setError(state.error);
+    });
+    uploadUnsubRef.current = unsub;
+    return () => {
+      unsub();
+      if (uploadUnsubRef.current === unsub) uploadUnsubRef.current = null;
+    };
   }, [email]);
 
-  const rememberJob = (nextJob: VideoJob) => {
-    setJob(nextJob);
-    if (file) retainedFile = { email, jobId: nextJob.id, file };
-    const previous = savedVideo(email);
-    window.sessionStorage.setItem(draftKey(email), JSON.stringify({
-      jobId: nextJob.id,
-      modelId: modelId || previous?.modelId || '',
-      fileName: file?.name ?? previous?.fileName ?? '',
-      fileSize: file?.size ?? previous?.fileSize ?? nextJob.total_bytes,
-    } satisfies SavedVideo));
-  };
+  // Restore saved video job AND local File (from in-memory cache or IndexedDB).
+  useEffect(() => {
+    let active = true;
+    const saved = savedVideo(email);
+    const controller = new AbortController();
+
+    const restoreDraftFile = async (expectedJobId?: string, expectedName?: string, expectedSize?: number) => {
+      const draft = await loadDraftFile(email);
+      if (!active || !draft) return;
+      const matchesSaved = !expectedJobId
+        || draft.jobId === expectedJobId
+        || (expectedSize != null && draft.fileSize === expectedSize && (!expectedName || draft.fileName === expectedName));
+      if (matchesSaved) {
+        setFile(draft.file);
+      }
+    };
+
+    if (!saved) {
+      setRestoring(false);
+      void restoreDraftFile();
+      return () => {
+        active = false;
+        controller.abort();
+      };
+    }
+
+    setRestoring(true);
+    void Promise.all([
+      getVideoJob(saved.jobId, controller.signal),
+      loadDraftFile(email),
+    ]).then(([restored, draft]) => {
+      if (!active || controller.signal.aborted) return;
+      setJob(restored);
+      setModelId(saved.modelId);
+      setTargetActions(restored.target_actions ?? []);
+      if (draft && (
+        draft.jobId === saved.jobId
+        || (draft.fileSize === saved.fileSize && (!saved.fileName || draft.fileName === saved.fileName))
+        || draft.fileSize === restored.total_bytes
+      )) {
+        setFile(draft.file);
+      }
+    }).catch((failure) => {
+      if (!active || controller.signal.aborted) return;
+      if (failure instanceof ApiError && failure.status === 404) {
+        clearSavedVideo(email);
+        return;
+      }
+      setError(failure instanceof Error ? failure.message : 'Không thể khôi phục phiên video.');
+    }).finally(() => {
+      if (active && !controller.signal.aborted) setRestoring(false);
+    });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [email]);
 
   useEffect(() => {
     if (!file) {
@@ -96,7 +182,11 @@ export function VideoAnalysisPage() {
     return () => URL.revokeObjectURL(objectUrl);
   }, [file]);
 
-  useEffect(() => () => upload.current?.abort(), []);
+  useEffect(() => () => {
+    uploadUnsubRef.current?.();
+    uploadUnsubRef.current = null;
+  }, []);
+
   useEffect(() => {
     if (!uploading) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
@@ -115,39 +205,50 @@ export function VideoAnalysisPage() {
       return;
     }
     if (replaceExisting) {
-      window.sessionStorage.removeItem(draftKey(email));
+      clearSavedVideo(email);
       setJob(undefined);
-      retainedFile = { email, jobId: '', file: selected };
+      setTargetActions([]);
+      void saveDraftFile(email, '', selected);
     } else if (job) {
       const saved = savedVideo(email);
       if (selected.size !== job.total_bytes || (saved?.fileName && selected.name !== saved.fileName)) {
         setError('Hãy chọn lại đúng tệp gốc để xem hoặc tiếp tục tải lên; bấm “Tải video khác” nếu muốn tạo phiên mới.');
         return;
       }
-      retainedFile = { email, jobId: job.id, file: selected };
+      void saveDraftFile(email, job.id, selected);
     } else {
-      retainedFile = { email, jobId: '', file: selected };
+      void saveDraftFile(email, '', selected);
     }
     setFile(selected);
     setDurationSec(null);
-    setCurrentTimeMs(0);
+    setCurrentTimeMs(undefined);
+    setIsVideoPlaying(false);
+    setFocusedActionId(null);
     setError('');
   };
 
-  async function beginUpload() {
+  function beginUpload() {
     if (!file || !modelId || uploading || restoring || durationExceeded || (job && job.status !== 'UPLOADING')) return;
-    const controller = new AbortController();
-    upload.current = controller;
     setUploading(true);
     setError('');
-    try {
-      rememberJob(await uploadVideo(file, modelId, controller.signal, rememberJob, job));
-    } catch (failure) {
-      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Không thể tải video lên máy chủ.');
-    } finally {
-      if (upload.current === controller) upload.current = undefined;
-      setUploading(false);
-    }
+    const currentFile = file;
+    const currentModelId = modelId;
+    uploadUnsubRef.current?.();
+    uploadUnsubRef.current = startBackgroundUpload({
+      email,
+      file: currentFile,
+      modelId: currentModelId,
+      existingJob: job,
+      targetActions,
+      onJobUpdate: (nextJob) => {
+        writeSavedVideo(email, nextJob, currentModelId, currentFile);
+      },
+      onStateChange: (state) => {
+        setUploading(state.uploading);
+        if (state.job) setJob(state.job);
+        if (state.error) setError(state.error);
+      },
+    });
   }
 
   async function start() {
@@ -160,10 +261,10 @@ export function VideoAnalysisPage() {
   }
 
   function cancelUpload() {
-    upload.current?.abort();
-    upload.current = undefined;
-    setUploading(false);
-    setError('Đã dừng tải lên. Bạn có thể tiếp tục bằng đúng tệp đã chọn.');
+    if (!cancelBackgroundUpload(email)) {
+      setUploading(false);
+      setError('Đã dừng tải lên. Bạn có thể tiếp tục bằng đúng tệp đã chọn.');
+    }
   }
 
   function pickAnotherVideo() {
@@ -178,22 +279,28 @@ export function VideoAnalysisPage() {
     fileInputRef.current?.click();
   }
 
+  const handleSeek = useCallback((ms: number, actionId?: string) => {
+    const player = video.current;
+    if (!player) return;
+    setFocusedActionId(actionId ?? null);
+    setCurrentTimeMs(ms);
+    player.currentTime = ms / 1000;
+    setIsVideoPlaying(true);
+    void player.play().catch(() => {
+      setIsVideoPlaying(false);
+    });
+  }, []);
+
   return (
     <PageShell>
       <PageHeader
-        eyebrow="Phân tích video"
         title={<>Phân tích <span>video</span></>}
-        description="Chọn và tải video lên trước; chỉ khi bấm Bắt đầu phân tích, hệ thống mới đưa video vào hàng đợi AI."
-        action={
+        action={restoring || uploading || sessionId || uploadComplete ? (
           <Pill tone={sessionId ? 'green' : uploading || restoring ? 'amber' : 'blue'}>
-            {restoring ? 'Đang khôi phục phiên' : uploading ? `Đang tải lên · ${uploadingPercent}%` : sessionId ? `Phiên #${sessionId.slice(0, 8)}` : uploadComplete ? 'Đã tải lên · Chờ bắt đầu' : 'Sẵn sàng tải lên'}
+            {restoring ? 'Đang khôi phục phiên' : uploading ? `Đang tải lên · ${uploadingPercent}%` : sessionId ? `Phiên #${sessionId.slice(0, 8)}` : 'Đã tải lên · Chờ bắt đầu'}
           </Pill>
-        }
+        ) : undefined}
       />
-      <p className="video-live-hint">
-        Muốn phân tích camera, chia sẻ tab hoặc livestream YouTube?{' '}
-        <Link to="/live" className="text-link">Mở Phân tích trực tiếp</Link>.
-      </p>
       <input
         ref={fileInputRef}
         type="file"
@@ -252,11 +359,22 @@ export function VideoAnalysisPage() {
                 controls
                 playsInline
                 onLoadedMetadata={(event) => setDurationSec(event.currentTarget.duration)}
+                onPlay={() => setIsVideoPlaying(true)}
+                onPause={() => setIsVideoPlaying(false)}
+                onEnded={() => { setIsVideoPlaying(false); setFocusedActionId(null); }}
                 onTimeUpdate={(event) => setCurrentTimeMs(Math.floor(event.currentTarget.currentTime * 1000))}
               />
             </div>
           ) : null}
           <ModelPicker value={modelId} onChange={setModelId} disabled={uploading || restoring || Boolean(job)} />
+          {modelId === 'causal_edge_live' ? (
+            <EdgeActionPicker
+              value={targetActions}
+              onChange={setTargetActions}
+              disabled={uploading || restoring || Boolean(job)}
+              context="video"
+            />
+          ) : null}
           {durationExceeded ? (
             <div className="notice warning" role="alert">
               Video dài {formatDuration(durationSec)} — vượt quá giới hạn tối đa 30 phút.
@@ -266,7 +384,7 @@ export function VideoAnalysisPage() {
             <div className="aw-upload-progress" role="status">
               <div className="aw-status-header">
                 <strong>Đang tải video lên máy chủ · {uploadingPercent}%</strong>
-                <small>Giữ trang mở cho đến khi tải xong.</small>
+                <small>Giữ tab trình duyệt mở cho đến khi tải xong.</small>
               </div>
               <div
                 className="aw-progress-track"
@@ -280,14 +398,8 @@ export function VideoAnalysisPage() {
               </div>
             </div>
           ) : null}
-          {uploadComplete ? (
-            <div className="notice success" role="status">
-              <CheckCircle2 size={18} aria-hidden="true" />
-              <span>Video đã tải lên. Hãy bấm “Bắt đầu phân tích” khi bạn sẵn sàng.</span>
-            </div>
-          ) : null}
           <div className="control-row">
-            <Button icon={CloudUpload} variant="secondary" onClick={() => void beginUpload()}
+            <Button icon={CloudUpload} variant="secondary" onClick={beginUpload}
               disabled={!file || !modelId || uploading || restoring || durationExceeded || Boolean(job && (job.status !== 'UPLOADING' || uploadComplete))}>
               {uploading ? `Đang tải lên · ${uploadingPercent}%` : job?.status === 'UPLOADING' ? 'Tiếp tục tải lên' : 'Tải video lên'}
             </Button>
@@ -301,10 +413,10 @@ export function VideoAnalysisPage() {
               <Button icon={X} variant="danger" onClick={cancelUpload}>Hủy tải lên</Button>
             ) : null}
           </div>
-          {sessionId ? (
+          {sessionId && (!results?.job || results.job.status === 'QUEUED' || results.job.status === 'PROCESSING') ? (
             <div className="notice success" role="status">
               <CheckCircle2 size={18} aria-hidden="true" />
-              <span>Phiên đang được hệ thống xử lý. Bạn có thể rời trang; khi quay lại, tiến độ sẽ được khôi phục từ Backend. Kết quả cũng có trong <Link to="/history" className="text-link">Lịch sử</Link>.</span>
+              <span>Phiên đang được xử lý nền. Bạn có thể rời trang và xem lại tiến độ hoặc kết quả trong <Link to={`/history?session_id=${encodeURIComponent(sessionId)}`} className="text-link">Lịch sử</Link>.</span>
             </div>
           ) : null}
         </Card>
@@ -316,18 +428,13 @@ export function VideoAnalysisPage() {
               key={sessionId}
               sessionId={sessionId}
               results={results}
-              currentTimeMs={currentTimeMs}
+              currentTimeMs={isVideoPlaying ? currentTimeMs : undefined}
+              activeActionId={isVideoPlaying ? focusedActionId : null}
               onRetry={(nextJob) => {
                 rememberJob(nextJob);
                 reloadResults(true);
               }}
-              onSeek={(ms) => {
-                setCurrentTimeMs(ms);
-                if (video.current) {
-                  video.current.currentTime = ms / 1000;
-                  void video.current.play().catch(() => undefined);
-                }
-              }}
+              onSeek={url ? handleSeek : undefined}
             />
           ) : sessionId && resultsLoading ? (
             <div className="notice" role="status">Đang kết nối để nhận tiến độ phân tích từ máy chủ...</div>
