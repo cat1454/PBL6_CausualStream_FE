@@ -1,3 +1,4 @@
+import { contains, nearestImage, overlaps, windowAt, type Interval } from './evidenceTime';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -101,10 +102,11 @@ function timestamp(ms: number, forceHours = false) {
 function parseTimeInput(raw: string): number | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
+  if (!/^(?:[0-9]+:)?[0-9]+:[0-5]?[0-9]$/.test(trimmed)) return null;
   const parts = trimmed.split(':').map((part) => Number(part));
   if (parts.some((value) => !Number.isFinite(value) || value < 0)) return null;
   if (parts.length === 2) return (parts[0] * 60 + parts[1]) * 1000;
-  if (parts.length === 3) return (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000;
+  if (parts.length === 3 && parts[1] < 60) return (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000;
   return null;
 }
 
@@ -212,7 +214,7 @@ function EvidenceLightbox({
         <div className="lightbox-header">
           <div className="lightbox-title">
             <Clock3 size={16} aria-hidden="true" />
-            <strong>{timeLabel}</strong>
+            <strong>Ảnh chụp lúc {timeLabel}</strong>
             {slide.trackId ? <span className="lightbox-meta-pill">Người {slide.trackId}</span> : null}
             {slides.length > 1 ? (
               <span className="lightbox-counter" aria-live="polite">{index + 1} / {slides.length}</span>
@@ -331,11 +333,13 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
   const [selectedBucket, setSelectedBucket] = useState<number | null>(null);
   const [filter, setFilter] = useState('');
   const [jumpInput, setJumpInput] = useState('');
+  const [targetMs, setTargetMs] = useState<number | null>(null);
+  const [previewWindow, setPreviewWindow] = useState<Interval | null>(null);
   const [jumpNotice, setJumpNotice] = useState('');
   const [page, setPage] = useState(1);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState('');
-  const [activeSlideIndex, setActiveSlideIndex] = useState<number | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const query = filter.trim().toLocaleLowerCase('vi');
 
   const maxMs = useMemo(() => {
@@ -362,7 +366,8 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
     const counts = new Array<number>(bucketCount).fill(0);
     for (const action of uniqueActions) {
       const idx = Math.min(bucketCount - 1, Math.max(0, Math.floor(action.start_ms / bucketSizeMs)));
-      counts[idx] += 1;
+      const last = Math.min(bucketCount - 1, Math.floor((action.end_ms - 1) / bucketSizeMs));
+      for (let i = idx; i <= Math.max(idx, last); i++) counts[i] += 1;
     }
     return counts.map((count, index) => ({
       index,
@@ -372,21 +377,23 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
     }));
   }, [bucketSizeMs, maxMs, uniqueActions]);
 
+  const timeScope = useMemo(() => {
+    if (targetMs !== null) return windowAt(targetMs);
+    const bucket = selectedBucket === null ? undefined : buckets[selectedBucket];
+    return bucket ? { start_ms: bucket.startMs, end_ms: bucket.endMs } : null;
+  }, [targetMs, selectedBucket, buckets]);
+
   const filteredActions = useMemo(() => uniqueActions.filter((action) => {
-    if (selectedBucket !== null && bucketSizeMs > 0) {
-      const idx = Math.floor(action.start_ms / bucketSizeMs);
-      if (idx !== selectedBucket) return false;
-    }
+    if (targetMs !== null && !contains(action, targetMs)) return false;
+    if (timeScope && !overlaps(action, timeScope.start_ms, timeScope.end_ms)) return false;
     if (!query) return true;
     return [action.caption, action.track_id ?? ''].some((text) => text.toLocaleLowerCase('vi').includes(query));
-  }), [bucketSizeMs, query, selectedBucket, uniqueActions]);
+  }), [timeScope, targetMs, query, uniqueActions]);
 
   const filteredWindows = useMemo(() => items.flatMap((item) => {
-    if (selectedBucket !== null && bucketSizeMs > 0) {
-      const idx = Math.floor(item.start_ms / bucketSizeMs);
-      if (idx !== selectedBucket) return [];
-    }
-    const validIds = item.action_ids.filter((id) => Boolean(actions[id]));
+    if (targetMs !== null && !contains(item, targetMs)) return [];
+    if (timeScope && !overlaps(item, timeScope.start_ms, timeScope.end_ms)) return [];
+    const validIds = item.action_ids.filter((id) => actions[id] && (targetMs === null || contains(actions[id], targetMs)));
     const matches = query
       ? validIds.filter((id) => {
           const action = actions[id];
@@ -397,10 +404,11 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
     if (query && !matches.length && !summaryMatches) return [];
     if (onlyMatches && matches.length === 0 && !item.summary_text) return [];
     return [{ item, matches }];
-  }), [actions, bucketSizeMs, items, onlyMatches, query, selectedBucket]);
+  }), [actions, timeScope, items, onlyMatches, query, targetMs]);
 
+  const slideScope = previewWindow ?? timeScope;
   const evidenceSlides = useMemo<EvidenceSlide[]>(() => (
-    filteredActions.flatMap((action) => action.images.map((image) => ({
+    filteredActions.flatMap((action) => action.images.filter((image) => !slideScope || contains(slideScope, image.timestamp_ms)).map((image) => ({
       actionId: action.id,
       imageId: image.id,
       timestampMs: image.timestamp_ms,
@@ -409,13 +417,15 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
       caption: action.caption,
       trackId: action.track_id,
     })))
-  ), [filteredActions]);
+  ), [filteredActions, slideScope]);
 
   useEffect(() => {
     setPage(1);
-    setActiveSlideIndex(null);
-  }, [viewMode, onlyMatches, selectedBucket, query]);
+    setPreviewId(null);
+    setPreviewWindow(null);
+  }, [viewMode, onlyMatches, selectedBucket, query, targetMs]);
 
+  const activeSlideIndex = previewId ? evidenceSlides.findIndex((slide) => slide.imageId === previewId) : -1;
   const totalItems = viewMode === 'actions' ? filteredActions.length : filteredWindows.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -442,44 +452,41 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
       setJumpNotice('Nhập mốc thời gian dạng mm:ss hoặc hh:mm:ss (ví dụ 12:30 hoặc 01:45:00).');
       return;
     }
-    setJumpNotice('');
-    if (bucketSizeMs > 0) {
-      const targetBucket = Math.min(buckets.length - 1, Math.max(0, Math.floor(targetMs / bucketSizeMs)));
-      setSelectedBucket(targetBucket);
-      const listInBucket = viewMode === 'actions'
-        ? uniqueActions.filter((action) => Math.floor(action.start_ms / bucketSizeMs) === targetBucket)
-        : items.filter((item) => Math.floor(item.start_ms / bucketSizeMs) === targetBucket
-            && (!onlyMatches || (item.status !== 'NO_MATCH' && item.action_ids.length > 0)));
-      const foundIndex = listInBucket.findIndex((entry) => entry.end_ms >= targetMs);
-      setPage(foundIndex >= 0 ? Math.floor(foundIndex / PAGE_SIZE) + 1 : 1);
-    } else {
-      const list = viewMode === 'actions' ? filteredActions : filteredWindows.map((entry) => entry.item);
-      const foundIndex = list.findIndex((entry) => entry.end_ms >= targetMs);
-      setPage(foundIndex >= 0 ? Math.floor(foundIndex / PAGE_SIZE) + 1 : 1);
+    if (targetMs >= maxMs) {
+      setJumpNotice('Mốc này nằm ngoài thời gian đã phân tích.');
+      return;
     }
+    setJumpNotice('');
+    setTargetMs(targetMs);
+    setSelectedBucket(null);
+    setPage(1);
+    setExpandWindows(true);
+    onSeek?.(targetMs);
   };
 
-  const openActionPreview = (actionId: string) => {
-    const slideIndex = evidenceSlides.findIndex((slide) => slide.actionId === actionId);
-    if (slideIndex >= 0) setActiveSlideIndex(slideIndex);
+  const selectBucket = (index: number | null) => {
+    setSelectedBucket(index);
+    setTargetMs(null);
+    setJumpInput('');
+    setJumpNotice('');
   };
 
   const progress = job?.duration_ms
     ? Math.min(100, Math.floor(100 * job.progress_ms / job.duration_ms))
     : null;
 
-  const hasFilters = Boolean(query) || selectedBucket !== null;
+  const hasFilters = Boolean(query) || selectedBucket !== null || targetMs !== null;
 
   const playingActionId = useMemo(() => {
     if (currentTimeMs === undefined) return null;
     if (activeActionId) {
       const focused = actions[activeActionId];
-      if (focused && currentTimeMs >= focused.start_ms - 300 && currentTimeMs <= focused.end_ms + 300) {
+      if (focused && contains(focused, currentTimeMs)) {
         return activeActionId;
       }
     }
     const candidates = uniqueActions.filter(
-      (action) => currentTimeMs >= action.start_ms && currentTimeMs <= action.end_ms,
+      (action) => contains(action, currentTimeMs),
     );
     if (!candidates.length) return null;
     candidates.sort((a, b) => (
@@ -494,9 +501,24 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
     action: AnalysisResults['actions'][string],
     keyPrefix: string,
     allowHighlight = true,
+    window?: Interval,
   ) => {
-    const imageCount = action.images.length;
-    const hasImages = imageCount > 0;
+    const playing = currentTimeMs !== undefined && contains(action, currentTimeMs);
+    const scope = window ?? timeScope ?? (playing ? windowAt(currentTimeMs) : null);
+    const start = Math.max(action.start_ms, scope?.start_ms ?? 0);
+    const end = Math.min(action.end_ms, scope?.end_ms ?? action.end_ms);
+    const images = action.images.filter((image) => !scope || contains(scope, image.timestamp_ms));
+    const focus = targetMs ?? (currentTimeMs !== undefined && currentTimeMs >= start && currentTimeMs < end
+      ? currentTimeMs : start);
+    const nearest = nearestImage(images, focus);
+    const otherImage = !nearest && scope ? nearestImage(action.images, focus) : undefined;
+    const openPreview = () => {
+      if (!nearest) return;
+      setPreviewWindow(scope);
+      setPreviewId(nearest.id);
+    };
+    const imageCount = images.length;
+    const hasImages = Boolean(nearest);
     const isPlaying = allowHighlight && playingActionId === action.id;
     return (
       <article
@@ -505,32 +527,53 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
         role={hasImages ? 'button' : undefined}
         tabIndex={hasImages ? 0 : undefined}
         aria-label={hasImages ? `Xem ảnh minh chứng: ${action.caption}` : undefined}
-        onClick={hasImages ? () => openActionPreview(action.id) : undefined}
+        onClick={hasImages ? () => openPreview() : undefined}
         onKeyDown={hasImages ? (event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
+          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
             event.preventDefault();
-            openActionPreview(action.id);
+            openPreview();
           }
         } : undefined}
       >
         <div className="aw-action-body">
           <p className="aw-action-caption">{action.caption}</p>
           <div className="aw-action-meta">
-            <span><Clock3 size={13} aria-hidden="true" /> {timestamp(action.start_ms, forceHours)} – {timestamp(action.end_ms, forceHours)}</span>
+            <span><Clock3 size={13} aria-hidden="true" /> {timestamp(start, forceHours)} – {timestamp(end, forceHours)}</span>
+            {start > action.start_ms ? <Pill tone="gray">Tiếp diễn</Pill> : null}
             {isPlaying ? <Pill tone="green">Đang phát</Pill> : null}
             {action.track_id ? <Pill tone="gray">Người {action.track_id}</Pill> : null}
-            {hasImages ? (
+            {nearest ? (
               <span className="aw-click-hint">
-                <ImageIcon size={13} aria-hidden="true" /> {imageCount > 1 ? `Xem ${imageCount} ảnh` : 'Xem ảnh'}
+                <ImageIcon size={13} aria-hidden="true" /> Ảnh lúc {timestamp(nearest.timestamp_ms, forceHours)}{imageCount > 1 ? ` · ${imageCount} ảnh` : ''}
               </span>
-            ) : null}
+            ) : otherImage ? (
+              <>
+                <span>Không có ảnh trong khoảng này.</span>
+                <button
+                  type="button"
+                  className="inline-retry-btn"
+                  onClick={() => {
+                    setTargetMs(otherImage.timestamp_ms);
+                    setJumpInput(timestamp(otherImage.timestamp_ms, forceHours));
+                    setJumpNotice('');
+                    setSelectedBucket(null);
+                    setExpandWindows(true);
+                    onSeek?.(otherImage.timestamp_ms, action.id);
+                  }}
+                >
+                  Đến ảnh lúc {timestamp(otherImage.timestamp_ms, forceHours)}
+                </button>
+              </>
+            ) : job?.status === 'PROCESSING' ? (
+              <span>Ảnh minh chứng sẽ được ghi khi hoàn tất phân tích.</span>
+            ) : <span>Chưa có ảnh minh chứng cho hành động này.</span>}
             {onSeek ? (
               <button
                 type="button"
                 className="inline-retry-btn"
                 onClick={(event) => {
                   event.stopPropagation();
-                  onSeek(action.start_ms, action.id);
+                  onSeek(targetMs ?? start, action.id);
                 }}
               >
                 <Play size={13} aria-hidden="true" /> Đến đoạn này
@@ -676,12 +719,13 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
               <Button
                 icon={RotateCcw}
                 variant="ghost"
-                onClick={() => { setFilter(''); setSelectedBucket(null); setJumpInput(''); setJumpNotice(''); }}
+                onClick={() => { setFilter(''); selectBucket(null); }}
               >
                 Xóa lọc
               </Button>
             ) : null}
           </div>
+          {targetMs !== null ? <div className="notice" role="status">Đang lọc tại {timestamp(targetMs, forceHours)}</div> : null}
           {jumpNotice ? <div className="notice warning" role="alert">{jumpNotice}</div> : null}
 
           {buckets.length > 1 ? (
@@ -690,7 +734,7 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
                 type="button"
                 className={`aw-bucket-chip ${selectedBucket === null ? 'active' : ''}`}
                 aria-pressed={selectedBucket === null}
-                onClick={() => setSelectedBucket(null)}
+                onClick={() => selectBucket(null)}
               >
                 Tất cả ({uniqueActions.length})
               </button>
@@ -700,7 +744,7 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
                   type="button"
                   className={`aw-bucket-chip ${selectedBucket === bucket.index ? 'active' : ''}`}
                   aria-pressed={selectedBucket === bucket.index}
-                  onClick={() => setSelectedBucket(bucket.index)}
+                  onClick={() => selectBucket(bucket.index)}
                 >
                   <span>{timestamp(bucket.startMs, forceHours)}–{timestamp(bucket.endMs, forceHours)}</span>
                   <b>{bucket.actionCount}</b>
@@ -714,13 +758,15 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
       {items.length === 0 && uniqueActions.length === 0 ? (
         <div className="notice">
           {job && (job.status === 'QUEUED' || job.status === 'PROCESSING' || job.status === 'UPLOADING')
-            ? 'Hệ thống đang xử lý video. Các đoạn hành động và ảnh minh chứng sẽ xuất hiện dần tại đây.'
+            ? 'Hệ thống đang xử lý video. Ảnh minh chứng được lưu khi kết thúc phân tích.'
             : 'Chưa có cửa sổ phân tích nào được ghi nhận cho phiên này.'}
         </div>
       ) : totalItems === 0 ? (
         <div className="table-empty">
           <p>
-            {query
+            {targetMs !== null
+              ? 'Không có kết quả phù hợp tại mốc đã chọn.'
+              : query
               ? `Không tìm thấy hành động nào khớp với từ khóa “${filter.trim()}”.`
               : selectedBucket !== null
                 ? 'Không có hành động nào trong khung thời gian đang chọn.'
@@ -730,7 +776,7 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
           </p>
           <div className="control-row">
             {hasFilters ? (
-              <Button icon={RotateCcw} variant="secondary" onClick={() => { setFilter(''); setSelectedBucket(null); }}>
+              <Button icon={RotateCcw} variant="secondary" onClick={() => { setFilter(''); selectBucket(null); }}>
                 Xóa bộ lọc
               </Button>
             ) : null}
@@ -779,8 +825,8 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
                         const action = actions[id];
                         const inWindow = currentTimeMs !== undefined
                           && currentTimeMs >= item.start_ms
-                          && currentTimeMs <= item.end_ms;
-                        return action ? renderActionCard(action, item.id, inWindow) : null;
+                          && currentTimeMs < item.end_ms;
+                        return action ? renderActionCard(action, item.id, inWindow, item) : null;
                       })}
                     </div>
                   </details>
@@ -817,14 +863,14 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
           ) : null}
         </>
       )}
-      {activeSlideIndex !== null && evidenceSlides[activeSlideIndex] ? (
+      {activeSlideIndex >= 0 ? (
         <EvidenceLightbox
           sessionId={sessionId}
           slides={evidenceSlides}
           index={activeSlideIndex}
           forceHours={forceHours}
-          onChangeIndex={setActiveSlideIndex}
-          onClose={() => setActiveSlideIndex(null)}
+          onChangeIndex={(index) => setPreviewId(evidenceSlides[index].imageId)}
+          onClose={() => { setPreviewId(null); setPreviewWindow(null); }}
         />
       ) : null}
     </section>
