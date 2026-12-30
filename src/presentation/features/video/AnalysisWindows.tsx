@@ -647,83 +647,85 @@ export function AnalysisWindows({ sessionId, results, currentTimeMs, activeActio
 
       {(items.length > 0 || uniqueActions.length > 0) ? (
         <>
-          <div className="aw-controls-bar">
-            <div className="segmented aw-view-tabs" role="tablist" aria-label="Chế độ xem kết quả">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'actions'}
-                className={viewMode === 'actions' ? 'active' : ''}
-                onClick={() => setViewMode('actions')}
-              >
-                <ListFilter size={15} aria-hidden="true" /> Hành động ({uniqueActions.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'windows'}
-                className={viewMode === 'windows' ? 'active' : ''}
-                onClick={() => setViewMode('windows')}
-              >
-                <Layers size={15} aria-hidden="true" /> Cụm 15 giây ({items.length})
-              </button>
-            </div>
-            {viewMode === 'windows' ? (
-              <div className="aw-window-controls">
-                <label className="aw-toggle-check">
-                  <input
-                    type="checkbox"
-                    checked={onlyMatches}
-                    onChange={(event) => {
-                      const next = event.target.checked;
-                      setOnlyMatches(next);
-                      setExpandWindows(next);
-                    }}
-                  />
-                  <span>Ẩn cụm không có hành động</span>
-                </label>
+          <div className="aw-sticky-navbar" role="region" aria-label="Điều hướng và tìm kiếm kết quả phân tích">
+            <div className="aw-controls-bar">
+              <div className="segmented aw-view-tabs" role="tablist" aria-label="Chế độ xem kết quả">
                 <button
                   type="button"
-                  className="inline-retry-btn"
-                  onClick={() => setExpandWindows((value) => !value)}
+                  role="tab"
+                  aria-selected={viewMode === 'actions'}
+                  className={viewMode === 'actions' ? 'active' : ''}
+                  onClick={() => setViewMode('actions')}
                 >
-                  {expandWindows ? 'Thu gọn tất cả' : 'Mở rộng tất cả'}
+                  <ListFilter size={15} aria-hidden="true" /> Hành động ({uniqueActions.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === 'windows'}
+                  className={viewMode === 'windows' ? 'active' : ''}
+                  onClick={() => setViewMode('windows')}
+                >
+                  <Layers size={15} aria-hidden="true" /> Cụm 15 giây ({items.length})
                 </button>
               </div>
-            ) : null}
-          </div>
-
-          <div className="aw-toolbar">
-            <label className="search-box aw-search">
-              <Search size={18} aria-hidden="true" />
-              <input
-                type="search"
-                aria-label="Tìm hành động trong kết quả phân tích"
-                placeholder="Tìm mô tả hành động hoặc mã người..."
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-              />
-            </label>
-            <div className="aw-jump-box">
-              <input
-                type="text"
-                aria-label="Nhảy tới mốc thời gian"
-                placeholder={forceHours ? 'Mốc hh:mm:ss' : 'Mốc mm:ss'}
-                value={jumpInput}
-                onChange={(event) => setJumpInput(event.target.value)}
-                onKeyDown={(event) => { if (event.key === 'Enter') handleJump(); }}
-              />
-              <Button variant="secondary" onClick={handleJump}>Đi tới mốc</Button>
+              {viewMode === 'windows' ? (
+                <div className="aw-window-controls">
+                  <label className="aw-toggle-check">
+                    <input
+                      type="checkbox"
+                      checked={onlyMatches}
+                      onChange={(event) => {
+                        const next = event.target.checked;
+                        setOnlyMatches(next);
+                        setExpandWindows(next);
+                      }}
+                    />
+                    <span>Ẩn cụm không có hành động</span>
+                  </label>
+                  <button
+                    type="button"
+                    className="inline-retry-btn"
+                    onClick={() => setExpandWindows((value) => !value)}
+                  >
+                    {expandWindows ? 'Thu gọn tất cả' : 'Mở rộng tất cả'}
+                  </button>
+                </div>
+              ) : null}
             </div>
-            {hasFilters ? (
-              <Button
-                icon={RotateCcw}
-                variant="ghost"
-                onClick={() => { setFilter(''); selectBucket(null); }}
-              >
-                Xóa lọc
-              </Button>
-            ) : null}
+
+            <div className="aw-toolbar">
+              <label className="search-box aw-search">
+                <Search size={18} aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="Tìm hành động trong kết quả phân tích"
+                  placeholder="Tìm mô tả hành động hoặc mã người..."
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                />
+              </label>
+              <div className="aw-jump-box">
+                <input
+                  type="text"
+                  aria-label="Nhảy tới mốc thời gian"
+                  placeholder={forceHours ? 'Mốc hh:mm:ss' : 'Mốc mm:ss'}
+                  value={jumpInput}
+                  onChange={(event) => setJumpInput(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === 'Enter') handleJump(); }}
+                />
+                <Button variant="secondary" onClick={handleJump}>Đi tới mốc</Button>
+              </div>
+              {hasFilters ? (
+                <Button
+                  icon={RotateCcw}
+                  variant="ghost"
+                  onClick={() => { setFilter(''); selectBucket(null); }}
+                >
+                  Xóa lọc
+                </Button>
+              ) : null}
+            </div>
           </div>
           {targetMs !== null ? <div className="notice" role="status">Đang lọc tại {timestamp(targetMs, forceHours)}</div> : null}
           {jumpNotice ? <div className="notice warning" role="alert">{jumpNotice}</div> : null}
